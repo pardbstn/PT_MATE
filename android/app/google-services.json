@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "944944117072",
+    "project_id": "ptmate-1a542",
+    "storage_bucket": "ptmate-1a542.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:944944117072:android:a3befcaca68e7fc1fe6855",
+        "android_client_info": {
+          "package_name": "com.example.flutter_newhealth_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDT57R-5SuV9_pET4Amzlf94liMwxd7b-0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
