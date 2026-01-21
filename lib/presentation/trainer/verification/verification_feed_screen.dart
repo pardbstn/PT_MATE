@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -132,18 +133,16 @@ class _MealFeedTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 회원 목록에서 연결된 회원들의 userId 추출하여 설정
+    // 회원 목록에서 연결된 회원들의 userId 추출
     final members = ref.watch(membersProvider);
     final memberUserIds = members
         .where((m) => m.userId != null && m.userId!.isNotEmpty)
         .map((m) => m.userId!)
         .toList();
 
-    // 회원 userId 목록 설정 (내부에서 중복 호출 방지)
-    final notifier = ref.read(trainerVerificationNotifierProvider(trainerId).notifier);
-    notifier.setMemberUserIds(memberUserIds);
-
-    final verificationsAsync = ref.watch(trainerVerificationNotifierProvider(trainerId));
+    // 실시간 스트림 사용
+    final verificationsAsync = ref.watch(trainerVerificationsStreamProvider(memberUserIds));
+    final repository = ref.watch(verificationRepositoryProvider);
 
     return verificationsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -154,7 +153,7 @@ class _MealFeedTab extends ConsumerWidget {
             Text('오류가 발생했습니다: $error'),
             const SizedBox(height: 16),
             ElevatedButton(
-              onPressed: () => notifier.loadVerifications(),
+              onPressed: () => ref.invalidate(trainerVerificationsStreamProvider(memberUserIds)),
               child: const Text('다시 시도'),
             ),
           ],
@@ -183,7 +182,7 @@ class _MealFeedTab extends ConsumerWidget {
         }
 
         return RefreshIndicator(
-          onRefresh: () => notifier.loadVerifications(),
+          onRefresh: () async => ref.invalidate(trainerVerificationsStreamProvider(memberUserIds)),
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
             itemCount: meals.length,
@@ -191,7 +190,9 @@ class _MealFeedTab extends ConsumerWidget {
               final meal = meals[index];
               return _MealCard(
                 verification: meal,
-                onAddComment: (comment) => notifier.addComment(meal.id, comment),
+                onAddComment: (comment) async {
+                  await repository.addTrainerComment(meal.id, comment);
+                },
                 onSendNotification: (memberId, comment) async {
                   final user = ref.read(currentUserProvider);
                   final trainerName = user?.name ?? '트레이너';
@@ -395,17 +396,7 @@ class _MealCard extends ConsumerWidget {
       );
     }
 
-    if (_isLocalFile) {
-      return Image.file(
-        File(verification.imageUrl),
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => const Center(
-          child: Icon(Icons.restaurant, size: 48, color: AppColors.textTertiary),
-        ),
-      );
-    }
-
-    if (_isNetworkUrl) {
+    if (kIsWeb || _isNetworkUrl) {
       return Image.network(
         verification.imageUrl,
         fit: BoxFit.cover,
@@ -419,56 +410,87 @@ class _MealCard extends ConsumerWidget {
       );
     }
 
+    if (!kIsWeb && _isLocalFile) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Icon(Icons.restaurant, size: 48, color: AppColors.textTertiary),
+        ),
+      );
+    }
+
     return const Center(
       child: Icon(Icons.restaurant, size: 48, color: AppColors.textTertiary),
     );
   }
 
   void _showImageDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_isLocalFile)
-              Image.file(
-                File(verification.imageUrl),
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else if (_isNetworkUrl)
-              Image.network(
-                verification.imageUrl,
-                fit: BoxFit.contain,
-                loadingBuilder: (context, child, loadingProgress) {
-                  if (loadingProgress == null) return child;
-                  return const SizedBox(
-                    height: 200,
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                },
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else
-              const SizedBox(
-                height: 200,
-                child: Center(child: Icon(Icons.restaurant, size: 64)),
-              ),
-            TextButton(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
               onPressed: () => Navigator.pop(context),
-              child: const Text('닫기'),
             ),
-          ],
+            title: Text(
+              '$_mealTypeLabel - ${DateFormat('yyyy.MM.dd HH:mm').format(verification.createdAt)}',
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+            ),
+          ),
+          extendBodyBehindAppBar: true,
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 4.0,
+              child: _buildFullScreenImage(),
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  Widget _buildFullScreenImage() {
+    if (verification.imageUrl.isEmpty) {
+      return const Icon(Icons.restaurant, size: 64, color: Colors.white54);
+    }
+
+    if (kIsWeb || _isNetworkUrl) {
+      return Image.network(
+        verification.imageUrl,
+        fit: BoxFit.contain,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    if (!kIsWeb && _isLocalFile) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    return const Icon(Icons.restaurant, size: 64, color: Colors.white54);
   }
 
   void _showFeedbackDialog(BuildContext context) {
@@ -519,18 +541,16 @@ class _ExerciseFeedTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 회원 목록에서 연결된 회원들의 userId 추출하여 설정
+    // 회원 목록에서 연결된 회원들의 userId 추출
     final members = ref.watch(membersProvider);
     final memberUserIds = members
         .where((m) => m.userId != null && m.userId!.isNotEmpty)
         .map((m) => m.userId!)
         .toList();
 
-    // 회원 userId 목록 설정 (내부에서 중복 호출 방지)
-    final notifier = ref.read(trainerVerificationNotifierProvider(trainerId).notifier);
-    notifier.setMemberUserIds(memberUserIds);
-
-    final verificationsAsync = ref.watch(trainerVerificationNotifierProvider(trainerId));
+    // 실시간 스트림 사용
+    final verificationsAsync = ref.watch(trainerVerificationsStreamProvider(memberUserIds));
+    final repository = ref.watch(verificationRepositoryProvider);
 
     return verificationsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -541,7 +561,7 @@ class _ExerciseFeedTab extends ConsumerWidget {
             Text('오류가 발생했습니다: $error'),
             const SizedBox(height: 16),
             ElevatedButton(
-              onPressed: () => notifier.loadVerifications(),
+              onPressed: () => ref.invalidate(trainerVerificationsStreamProvider(memberUserIds)),
               child: const Text('다시 시도'),
             ),
           ],
@@ -570,7 +590,7 @@ class _ExerciseFeedTab extends ConsumerWidget {
         }
 
         return RefreshIndicator(
-          onRefresh: () => notifier.loadVerifications(),
+          onRefresh: () async => ref.invalidate(trainerVerificationsStreamProvider(memberUserIds)),
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
             itemCount: exercises.length,
@@ -578,7 +598,9 @@ class _ExerciseFeedTab extends ConsumerWidget {
               final exercise = exercises[index];
               return _ExerciseCard(
                 verification: exercise,
-                onAddComment: (comment) => notifier.addComment(exercise.id, comment),
+                onAddComment: (comment) async {
+                  await repository.addTrainerComment(exercise.id, comment);
+                },
                 onSendNotification: (memberId, comment) async {
                   final user = ref.read(currentUserProvider);
                   final trainerName = user?.name ?? '트레이너';
@@ -793,17 +815,7 @@ class _ExerciseCard extends ConsumerWidget {
       );
     }
 
-    if (_isLocalFile) {
-      return Image.file(
-        File(verification.imageUrl),
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => const Center(
-          child: Icon(Icons.fitness_center, size: 48, color: AppColors.textTertiary),
-        ),
-      );
-    }
-
-    if (_isNetworkUrl) {
+    if (kIsWeb || _isNetworkUrl) {
       return Image.network(
         verification.imageUrl,
         fit: BoxFit.cover,
@@ -817,70 +829,100 @@ class _ExerciseCard extends ConsumerWidget {
       );
     }
 
+    if (!kIsWeb && _isLocalFile) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Icon(Icons.fitness_center, size: 48, color: AppColors.textTertiary),
+        ),
+      );
+    }
+
     return const Center(
       child: Icon(Icons.fitness_center, size: 48, color: AppColors.textTertiary),
     );
   }
 
   void _showImageDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_isLocalFile && !_isVideo)
-              Image.file(
-                File(verification.imageUrl),
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else if (_isNetworkUrl && !_isVideo)
-              Image.network(
-                verification.imageUrl,
-                fit: BoxFit.contain,
-                loadingBuilder: (context, child, loadingProgress) {
-                  if (loadingProgress == null) return child;
-                  return const SizedBox(
-                    height: 200,
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                },
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else if (_isVideo)
-              const SizedBox(
-                height: 200,
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.videocam, size: 64, color: AppColors.textTertiary),
-                      SizedBox(height: 8),
-                      Text('영상 재생은 추후 지원 예정'),
-                    ],
-                  ),
-                ),
-              )
-            else
-              const SizedBox(
-                height: 200,
-                child: Center(child: Icon(Icons.fitness_center, size: 64)),
-              ),
-            TextButton(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
               onPressed: () => Navigator.pop(context),
-              child: const Text('닫기'),
             ),
-          ],
+            title: Text(
+              '운동 인증 - ${DateFormat('yyyy.MM.dd HH:mm').format(verification.createdAt)}',
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+            ),
+          ),
+          extendBodyBehindAppBar: true,
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 4.0,
+              child: _buildFullScreenImage(),
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  Widget _buildFullScreenImage() {
+    if (verification.imageUrl.isEmpty) {
+      return const Icon(Icons.fitness_center, size: 64, color: Colors.white54);
+    }
+
+    if (_isVideo) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.videocam, size: 64, color: Colors.white54),
+            SizedBox(height: 8),
+            Text('영상 재생은 추후 지원 예정', style: TextStyle(color: Colors.white54)),
+          ],
+        ),
+      );
+    }
+
+    if (kIsWeb || _isNetworkUrl) {
+      return Image.network(
+        verification.imageUrl,
+        fit: BoxFit.contain,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    if (!kIsWeb && _isLocalFile) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    return const Icon(Icons.fitness_center, size: 64, color: Colors.white54);
   }
 
   void _showFeedbackDialog(BuildContext context) {

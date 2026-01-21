@@ -1,11 +1,11 @@
 {
-    "name": "flutter_newhealth_app",
-    "short_name": "flutter_newhealth_app",
+    "name": "PT MATE - 트레이너 회원 관리",
+    "short_name": "PT MATE",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#6366F1",
+    "description": "PT 트레이너와 회원을 연결하는 스마트 관리 앱",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

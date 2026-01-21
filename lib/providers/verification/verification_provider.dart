@@ -32,6 +32,12 @@ final trainerVerificationsProvider = FutureProvider.family<List<Verification>, S
   return repository.getVerificationsByTrainer(trainerId);
 });
 
+// 트레이너용 인증 실시간 스트림 Provider (회원 ID 목록 기반)
+final trainerVerificationsStreamProvider = StreamProvider.family<List<Verification>, List<String>>((ref, memberIds) {
+  final repository = ref.watch(verificationRepositoryProvider);
+  return repository.getVerificationsByMemberIdsStream(memberIds);
+});
+
 // 인증 관리 StateNotifier
 class VerificationNotifier extends StateNotifier<AsyncValue<List<Verification>>> {
   final VerificationRepository _repository;

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -45,7 +46,8 @@ class _FeedbackListContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final verificationsAsync = ref.watch(verificationNotifierProvider(memberId));
+    // 실시간 스트림 사용으로 트레이너 피드백 즉시 반영
+    final verificationsAsync = ref.watch(memberVerificationsProvider(memberId));
 
     return verificationsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -93,7 +95,7 @@ class _FeedbackListContent extends ConsumerWidget {
 
         return RefreshIndicator(
           onRefresh: () async {
-            ref.invalidate(verificationNotifierProvider(memberId));
+            ref.invalidate(memberVerificationsProvider(memberId));
           },
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
@@ -175,7 +177,7 @@ class _FeedbackCard extends StatelessWidget {
       );
     }
 
-    if (_isNetworkUrl) {
+    if (kIsWeb || _isNetworkUrl) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: Image.network(
@@ -192,7 +194,7 @@ class _FeedbackCard extends StatelessWidget {
       );
     }
 
-    if (_isLocalFile && _fileExists) {
+    if (!kIsWeb && _isLocalFile && _fileExists) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: Image.file(
@@ -227,7 +229,7 @@ class _FeedbackCard extends StatelessWidget {
       );
     }
 
-    if (_isNetworkUrl) {
+    if (kIsWeb || _isNetworkUrl) {
       return Image.network(
         verification.imageUrl,
         fit: BoxFit.cover,
@@ -241,7 +243,7 @@ class _FeedbackCard extends StatelessWidget {
       );
     }
 
-    if (_isLocalFile && _fileExists) {
+    if (!kIsWeb && _isLocalFile && _fileExists) {
       return Image.file(
         File(verification.imageUrl),
         fit: BoxFit.cover,
@@ -265,130 +267,116 @@ class _FeedbackCard extends StatelessWidget {
   }
 
   void _showDetailDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.7,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Image
-                  ClipRRect(
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(16)),
-                    child: Container(
-                      height: 280,
-                      width: double.infinity,
-                      color: AppColors.border,
-                      child: _buildFullImage(height: 280),
-                    ),
-                  ),
-                  // Content
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: _typeColor.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(_typeIcon, size: 14, color: _typeColor),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    _typeText,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: _typeColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '$_dateText $_timeText',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textTertiary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        // Feedback section
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.chat_bubble,
-                                      size: 16, color: AppColors.primary),
-                                  const SizedBox(width: 8),
-                                  const Text(
-                                    '트레이너 피드백',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                verification.trainerComment!,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  color: AppColors.textPrimary,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextButton(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
               onPressed: () => Navigator.pop(context),
-              child: const Text('닫기', style: TextStyle(color: Colors.white)),
             ),
-          ],
+            title: Text(
+              '$_typeText - $_dateText $_timeText',
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+            ),
+          ),
+          extendBodyBehindAppBar: true,
+          body: Stack(
+            children: [
+              Center(
+                child: InteractiveViewer(
+                  minScale: 0.5,
+                  maxScale: 4.0,
+                  child: _buildFullScreenImage(),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 32,
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.chat_bubble, size: 16, color: Colors.white),
+                          SizedBox(width: 8),
+                          Text(
+                            '트레이너 피드백',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        verification.trainerComment!,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: Colors.white,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Widget _buildFullScreenImage() {
+    if (verification.imageUrl.isEmpty) {
+      return Icon(_typeIcon, size: 64, color: Colors.white54);
+    }
+
+    if (kIsWeb || _isNetworkUrl) {
+      return Image.network(
+        verification.imageUrl,
+        fit: BoxFit.contain,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) => Icon(
+          _typeIcon,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    if (!kIsWeb && _isLocalFile && _fileExists) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Icon(
+          _typeIcon,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    return Icon(_typeIcon, size: 64, color: Colors.white54);
   }
 
   @override

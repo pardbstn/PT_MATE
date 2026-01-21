@@ -17,61 +17,14 @@ class _MemoListScreenState extends ConsumerState<MemoListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  // 샘플 메모 데이터 - 운동 관련 메모만
-  final List<_Memo> _memos = [
-    _Memo(
-      id: '1',
-      title: '홍길동 어깨 재활 주의사항',
-      content: '우측 회전근개 약함, 오버헤드 프레스 금지\n숄더 프레스시 가벼운 무게로 시작\n스트레칭 필수',
-      date: DateTime(2026, 1, 10),
-      isPinned: true,
-      linkedMember: '홍길동',
-    ),
-    _Memo(
-      id: '2',
-      title: '김철수 벌크업 식단 추천',
-      content: '단백질 위주, 탄수화물 섭취량 증가\n하루 3000kcal 목표\n운동 후 단백질 섭취 필수',
-      date: DateTime(2026, 1, 8),
-      isPinned: true,
-      linkedMember: '김철수',
-    ),
-    _Memo(
-      id: '3',
-      title: '이영희 다이어트 진행상황',
-      content: '체중 3kg 감량 성공\n유산소 운동 주 3회 권장\n탄수화물 섭취 제한 중',
-      date: DateTime(2026, 1, 5),
-      isPinned: false,
-      linkedMember: '이영희',
-    ),
-    _Memo(
-      id: '4',
-      title: '박민수 체형교정 프로그램',
-      content: '거북목 교정 운동 필수\n코어 운동 강화\n자세 교정 스트레칭 매일 실시',
-      date: DateTime(2025, 12, 20),
-      isPinned: false,
-      linkedMember: '박민수',
-    ),
-    _Memo(
-      id: '5',
-      title: '전체 회원 공지사항',
-      content: '1월 설 연휴 휴무 안내\n1/28 ~ 1/30 휴무\n개인 운동 권장',
-      date: DateTime(2025, 12, 15),
-      isPinned: false,
-    ),
-    _Memo(
-      id: '6',
-      title: '신규 운동 루틴 아이디어',
-      content: '초보자용 전신 운동 루틴 개발\n30분 구성\n기구 없이 가능한 홈트레이닝',
-      date: DateTime(2025, 11, 28),
-      isPinned: false,
-    ),
-  ];
+  // 메모 데이터 (빈 상태로 시작 - 추후 Firestore 연동)
+  final List<_Memo> _memos = [];
 
   @override
   void initState() {
     super.initState();
     // 초기 메모 ID가 있으면 해당 메모를 자동으로 열기
-    if (widget.initialMemoId != null) {
+    if (widget.initialMemoId != null && _memos.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final memo = _memos.firstWhere(
           (m) => m.id == widget.initialMemoId,

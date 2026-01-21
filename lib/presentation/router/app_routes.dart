@@ -48,6 +48,7 @@ abstract class AppRoutes {
   static const memberBodyRecordAdd = '/member/body-records/add';
   static const memberReregistrationSurvey = '/member/reregistration-survey';
   static const memberMyInfo = '/member/my-info';
+  static const memberCurriculum = '/member/curriculum';
 
   // Settings (Common)
   static const settings = '/settings';

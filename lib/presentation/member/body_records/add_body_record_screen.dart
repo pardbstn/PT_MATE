@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -226,12 +227,21 @@ class _AddBodyRecordScreenState extends ConsumerState<AddBodyRecordScreen> {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(11),
-                              child: Image.file(
-                                _inbodyImage!,
-                                fit: BoxFit.cover,
-                                width: double.infinity,
-                                height: double.infinity,
-                              ),
+                              child: kIsWeb
+                                  ? Image.network(
+                                      _inbodyImage!.path,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          const Center(child: Icon(Icons.error)),
+                                    )
+                                  : Image.file(
+                                      _inbodyImage!,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                    ),
                             ),
                             Positioned(
                               top: 8,

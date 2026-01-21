@@ -39,6 +39,12 @@ class Member {
   /// 남은 회차
   int get remainingSessions => totalSessions - currentSession;
 
+  /// 앱 연결 여부 (회원이 앱에 가입하고 초대코드로 연결됨)
+  bool get isLinked => userId != null && userId!.isNotEmpty;
+
+  /// 초대코드 발급 여부
+  bool get hasInviteCode => inviteCode != null && inviteCode!.isNotEmpty;
+
   /// 회원 상태 자동 계산
   MemberStatus get status {
     final now = DateTime.now();
@@ -145,25 +151,42 @@ class Member {
 class MembersNotifier extends StateNotifier<List<Member>> {
   final String? trainerId;
   final FirestoreService _firestoreService = FirestoreService();
+  dynamic _subscription;
 
   MembersNotifier(this.trainerId) : super([]) {
     if (trainerId != null) {
-      _loadMembers();
+      _subscribeToMembers();
     }
   }
 
-  Future<void> _loadMembers() async {
+  void _subscribeToMembers() {
+    if (trainerId == null) return;
+    // 실시간 스트림 구독으로 변경된 데이터 자동 반영
+    _subscription = _firestoreService.membersStream(trainerId!).listen(
+      (members) {
+        state = members;
+      },
+      onError: (e) {
+        // 에러 발생 시 기존 상태 유지
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    // 실시간 스트림 사용 시에도 수동 새로고침 지원
     if (trainerId == null) return;
     try {
       final members = await _firestoreService.getMembers(trainerId!);
       state = members;
     } catch (e) {
-      // Firestore에서 로드 실패 시 빈 목록 유지
+      // 에러 시 기존 상태 유지
     }
-  }
-
-  Future<void> refresh() async {
-    await _loadMembers();
   }
 
   Future<String> addMember({

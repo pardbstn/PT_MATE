@@ -91,26 +91,67 @@ class _MemberDetailScreenState extends ConsumerState<MemberDetailScreen>
         ),
         title: const Text('회원 상세'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.chat_bubble_outline),
-            onPressed: () async {
-              // 해당 회원과의 채팅방을 찾거나 생성
-              final trainer = ref.read(currentUserProvider);
-              if (trainer == null) return;
+          // DM 버튼 - 연결 상태에 따라 아이콘/색상 변경
+          Stack(
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.chat_bubble_outline,
+                  color: member.isLinked ? null : Colors.grey,
+                ),
+                onPressed: () async {
+                  // 회원이 앱에 연결되었는지 확인
+                  if (!member.isLinked) {
+                    // 미연결 회원: 초대 화면으로 이동
+                    context.push(AppRoutes.trainerMemberInvitePath(widget.memberId));
+                    return;
+                  }
 
-              final firestoreService = FirestoreService();
-              final chatRoomId = await firestoreService.getOrCreateChatRoom(
-                trainerId: trainer.id,
-                memberId: member.userId ?? widget.memberId,
-                trainerName: trainer.name,
-                memberName: member.name,
-              );
+                  // 해당 회원과의 채팅방을 찾거나 생성
+                  final trainer = ref.read(currentUserProvider);
+                  if (trainer == null) return;
 
-              if (context.mounted) {
-                context.push(AppRoutes.trainerChatRoomPath(chatRoomId));
-              }
-            },
-            tooltip: '메시지 보내기',
+                  try {
+                    final firestoreService = FirestoreService();
+                    final chatRoomId = await firestoreService.getOrCreateChatRoom(
+                      trainerId: trainer.id,
+                      memberId: member.userId!,
+                      trainerName: trainer.name,
+                      memberName: member.name,
+                    );
+
+                    if (context.mounted) {
+                      context.push(AppRoutes.trainerChatRoomPath(chatRoomId));
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('채팅방 생성 실패: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
+                  }
+                },
+                tooltip: member.isLinked ? '메시지 보내기' : '앱 초대하기',
+              ),
+              // 미연결 표시 뱃지
+              if (!member.isLinked)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: Colors.orange,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
           ),
           PopupMenuButton<String>(
             onSelected: (value) {
@@ -215,7 +256,7 @@ class _MemberDetailScreenState extends ConsumerState<MemberDetailScreen>
                 ),
                 _PtRecordTab(memberId: widget.memberId),
                 _CurriculumTab(memberId: widget.memberId),
-                _BodyRecordTab(memberId: widget.memberId),
+                _BodyRecordTab(userId: member.userId),
               ],
             ),
           ),
@@ -698,7 +739,7 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
   }
 }
 
-// PT기록 탭
+// PT기록 탭 - StreamBuilder로 실시간 업데이트
 class _PtRecordTab extends StatefulWidget {
   final String memberId;
 
@@ -709,220 +750,232 @@ class _PtRecordTab extends StatefulWidget {
 }
 
 class _PtRecordTabState extends State<_PtRecordTab> {
-  List<Map<String, dynamic>> _records = [];
-  bool _isLoading = true;
+  final FirestoreService _firestoreService = FirestoreService();
+  late Stream<List<Map<String, dynamic>>> _recordsStream;
 
   @override
   void initState() {
     super.initState();
-    _loadRecords();
+    _recordsStream = _firestoreService.sessionRecordsStream(widget.memberId);
+    debugPrint('[_PtRecordTab] initState: memberId=${widget.memberId}');
   }
 
-  Future<void> _loadRecords() async {
-    try {
-      final firestoreService = FirestoreService();
-      final records = await firestoreService.getSessionRecords(widget.memberId);
-      debugPrint('PT 기록 로드: ${records.length}개, memberId: ${widget.memberId}');
-      if (mounted) {
-        setState(() {
-          _records = records;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('PT 기록 로드 오류: $e');
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('PT 기록 로드 실패: $e')),
-        );
-      }
+  @override
+  void didUpdateWidget(covariant _PtRecordTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.memberId != widget.memberId) {
+      setState(() {
+        _recordsStream = _firestoreService.sessionRecordsStream(widget.memberId);
+      });
+      debugPrint('[_PtRecordTab] didUpdateWidget: memberId changed to ${widget.memberId}');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: _recordsStream,
+      builder: (context, snapshot) {
+        // 디버그 로그
+        debugPrint('PT 기록 스트림: memberId=${widget.memberId}, hasData=${snapshot.hasData}, dataLength=${snapshot.data?.length ?? 0}');
 
-    if (_records.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.history, size: 64, color: AppColors.textTertiary),
-            const SizedBox(height: 16),
-            const Text(
-              'PT 기록이 없습니다',
-              style: TextStyle(
-                fontSize: 16,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '수업 완료 시 기록이 자동으로 추가됩니다',
-              style: TextStyle(
-                fontSize: 14,
-                color: AppColors.textTertiary,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(20),
-      itemCount: _records.length,
-      itemBuilder: (context, index) {
-        final record = _records[index];
-        final completedAt = DateTime.tryParse(record['completedAt'] ?? '') ?? DateTime.now();
-        final dateStr = '${completedAt.year}.${completedAt.month.toString().padLeft(2, '0')}.${completedAt.day.toString().padLeft(2, '0')}';
-        final hasSignature = (record['signaturePoints'] as List?)?.isNotEmpty ?? false;
-        final sessionNum = record['sessionNumber'] as int? ?? 0;
-        final focus = record['focus'] as String? ?? '';
-
-        // 운동 종류 결정
-        String exerciseType = focus.isNotEmpty ? focus : _getExerciseType(sessionNum);
-
-        return GestureDetector(
-          onTap: hasSignature ? () => _showSignatureDetailDialog(
-            context,
-            sessionNum,
-            exerciseType,
-            dateStr,
-            _convertSignaturePoints(record['signaturePoints']),
-          ) : null,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Row(
+        if (snapshot.hasError) {
+          debugPrint('PT 기록 스트림 오류: ${snapshot.error}');
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // 회차 배지
-                Container(
-                  width: 50,
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        '$sessionNum',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      const Text(
-                        '회차',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                // 수업 내용
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        exerciseType,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        dateStr,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      if ((record['note'] as String?)?.isNotEmpty ?? false) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          record['note'] as String,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textTertiary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                // 서명 미리보기 (오른쪽)
-                if (hasSignature)
-                  Container(
-                    width: 80,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppColors.success.withValues(alpha: 0.3)),
-                    ),
-                    child: Stack(
-                      children: [
-                        CustomPaint(
-                          size: const Size(80, 50),
-                          painter: _MiniSignaturePainter(
-                            _convertSignaturePoints(record['signaturePoints']),
-                          ),
-                        ),
-                        Positioned(
-                          right: 2,
-                          bottom: 2,
-                          child: Icon(
-                            Icons.verified,
-                            size: 14,
-                            color: AppColors.success,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Container(
-                    width: 80,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: AppColors.border.withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Center(
-                      child: Text(
-                        '서명 없음',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: AppColors.textTertiary,
-                        ),
-                      ),
-                    ),
-                  ),
+                const Icon(Icons.error_outline, size: 48, color: AppColors.error),
+                const SizedBox(height: 16),
+                Text('기록 로드 실패: ${snapshot.error}'),
               ],
             ),
-          ),
+          );
+        }
+
+        final records = snapshot.data ?? [];
+
+        if (records.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.history, size: 64, color: AppColors.textTertiary),
+                const SizedBox(height: 16),
+                const Text(
+                  'PT 기록이 없습니다',
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '수업 완료 시 기록이 자동으로 추가됩니다',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(20),
+          itemCount: records.length,
+          itemBuilder: (context, index) {
+            final record = records[index];
+            final completedAt = DateTime.tryParse(record['completedAt'] ?? '') ?? DateTime.now();
+            final dateStr = '${completedAt.year}.${completedAt.month.toString().padLeft(2, '0')}.${completedAt.day.toString().padLeft(2, '0')}';
+            final hasSignature = (record['signaturePoints'] as List?)?.isNotEmpty ?? false;
+            final sessionNum = record['sessionNumber'] as int? ?? 0;
+            final focus = record['focus'] as String? ?? '';
+
+            // 운동 종류 결정
+            String exerciseType = focus.isNotEmpty ? focus : _getExerciseType(sessionNum);
+
+            return GestureDetector(
+              onTap: hasSignature ? () => _showSignatureDetailDialog(
+                context,
+                sessionNum,
+                exerciseType,
+                dateStr,
+                _convertSignaturePoints(record['signaturePoints']),
+              ) : null,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    // 회차 배지
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '$sessionNum',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const Text(
+                            '회차',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    // 수업 내용
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            exerciseType,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            dateStr,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          if ((record['note'] as String?)?.isNotEmpty ?? false) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              record['note'] as String,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textTertiary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    // 서명 미리보기 (오른쪽)
+                    if (hasSignature)
+                      Container(
+                        width: 80,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppColors.success.withValues(alpha: 0.3)),
+                        ),
+                        child: Stack(
+                          children: [
+                            CustomPaint(
+                              size: const Size(80, 50),
+                              painter: _MiniSignaturePainter(
+                                _convertSignaturePoints(record['signaturePoints']),
+                              ),
+                            ),
+                            Positioned(
+                              right: 2,
+                              bottom: 2,
+                              child: Icon(
+                                Icons.verified,
+                                size: 14,
+                                color: AppColors.success,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 80,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: AppColors.border.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            '서명 없음',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: AppColors.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1296,9 +1349,9 @@ class _CurriculumTab extends ConsumerWidget {
 
 // 인바디 탭
 class _BodyRecordTab extends StatefulWidget {
-  final String memberId;
+  final String? userId;
 
-  const _BodyRecordTab({required this.memberId});
+  const _BodyRecordTab({required this.userId});
 
   @override
   State<_BodyRecordTab> createState() => _BodyRecordTabState();
@@ -1315,9 +1368,17 @@ class _BodyRecordTabState extends State<_BodyRecordTab> {
   }
 
   Future<void> _loadRecords() async {
+    // userId가 없으면 (회원이 앱에 연결되지 않음) 로딩 완료 처리
+    if (widget.userId == null || widget.userId!.isEmpty) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+      return;
+    }
+
     try {
       final firestoreService = FirestoreService();
-      final records = await firestoreService.getBodyRecords(widget.memberId);
+      final records = await firestoreService.getBodyRecords(widget.userId!);
       if (mounted) {
         setState(() {
           _records = records.map((r) => _InBodyRecord(
@@ -1418,10 +1479,23 @@ class _BodyRecordTabState extends State<_BodyRecordTab> {
               final fat = double.tryParse(fatController.text);
 
               if (score > 0 && weight != null && muscle != null && fat != null) {
+                // userId 확인
+                if (widget.userId == null || widget.userId!.isEmpty) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('회원이 앱에 연결되지 않아 기록을 저장할 수 없습니다'),
+                        backgroundColor: Colors.orange,
+                      ),
+                    );
+                  }
+                  Navigator.pop(dialogContext);
+                  return;
+                }
                 // Firebase에 저장
                 final firestoreService = FirestoreService();
                 final recordId = DateTime.now().millisecondsSinceEpoch.toString();
-                await firestoreService.saveBodyRecord(widget.memberId, {
+                await firestoreService.saveBodyRecord(widget.userId!, {
                   'id': recordId,
                   'date': DateTime.now(),
                   'weight': weight,
@@ -1457,6 +1531,33 @@ class _BodyRecordTabState extends State<_BodyRecordTab> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
+    }
+
+    // userId가 없으면 (회원이 앱에 연결되지 않음) 안내 메시지 표시
+    if (widget.userId == null || widget.userId!.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.link_off, size: 64, color: Colors.grey[400]),
+              const SizedBox(height: 16),
+              const Text(
+                '회원이 아직 앱에 연결되지 않았습니다',
+                style: TextStyle(fontSize: 16, color: Colors.grey),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '회원이 앱에 연결되면 인바디 기록을 함께 볼 수 있습니다',
+                style: TextStyle(fontSize: 14, color: Colors.grey),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     final latestRecord = _records.isNotEmpty ? _records.first : null;
@@ -2047,6 +2148,7 @@ class _SignatureDialogState extends State<_SignatureDialog> {
 
       // Firebase에 세션 기록 저장
       final firestoreService = FirestoreService();
+      debugPrint('[PT기록 저장] memberId: ${widget.member.id}, sessionNumber: ${widget.member.currentSession + 1}, trainerId: $trainerId');
       await firestoreService.saveSessionRecord(
         trainerId: trainerId,
         memberId: widget.member.id,
@@ -2056,16 +2158,17 @@ class _SignatureDialogState extends State<_SignatureDialog> {
         signaturePoints: signaturePoints,
         focus: exerciseType,
       );
+      debugPrint('[PT기록 저장 완료] 문서 ID: ${widget.member.id}_${widget.member.currentSession + 1}');
 
-      // 회차 증가
-      widget.ref.read(membersProvider.notifier).updateMember(
+      // 회차 증가 (await로 저장 완료 보장)
+      await widget.ref.read(membersProvider.notifier).updateMember(
         widget.member.id,
         widget.member.copyWith(
           currentSession: widget.member.currentSession + 1,
           lastSessionDate: DateTime.now(),
         ),
       );
-      // 홈 화면의 오늘 수업도 완료 처리
+      // 홈 화면의 오늘 수업도 완료 처리 (로컬 상태 업데이트)
       widget.ref.read(sessionsProvider.notifier).completeSessionByMemberId(widget.member.id);
 
       if (mounted) {

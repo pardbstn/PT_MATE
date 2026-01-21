@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/chat.dart';
 import '../../data/repositories/chat_repository.dart';
+import '../../data/services/firestore_service.dart';
 
 // Repository Provider
 final chatRepositoryProvider = Provider<ChatRepository>((ref) {
@@ -134,3 +135,27 @@ final chatRoomsNotifierProvider = StateNotifierProvider.family<ChatRoomsNotifier
     return ChatRoomsNotifier(repository, userId);
   },
 );
+
+// 트레이너 읽지 않은 메시지 총 개수 Provider
+final trainerUnreadCountProvider = StreamProvider.family<int, String>((ref, trainerId) {
+  final firestoreService = FirestoreService();
+  return firestoreService.trainerChatRoomsStream(trainerId).map((rooms) {
+    int totalUnread = 0;
+    for (final room in rooms) {
+      totalUnread += (room['unreadCountTrainer'] as int?) ?? 0;
+    }
+    return totalUnread;
+  });
+});
+
+// 회원 읽지 않은 메시지 총 개수 Provider
+final memberUnreadCountProvider = StreamProvider.family<int, String>((ref, memberId) {
+  final firestoreService = FirestoreService();
+  return firestoreService.memberChatRoomsStream(memberId).map((rooms) {
+    int totalUnread = 0;
+    for (final room in rooms) {
+      totalUnread += (room['unreadCountMember'] as int?) ?? 0;
+    }
+    return totalUnread;
+  });
+});

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../data/services/firestore_service.dart';
+import '../../../providers/members/members_provider.dart';
 
 // 인바디 기록 모델
 class _BodyRecordItem {
@@ -47,10 +48,10 @@ class _BodyRecordItem {
   );
 }
 
-// 인바디 기록 Provider (Firebase 실시간 스트림) - 회원별로 분리
-final trainerBodyRecordProvider = StreamProvider.family<List<_BodyRecordItem>, String>((ref, memberId) {
+// 인바디 기록 Provider (Firebase 실시간 스트림) - userId 기반
+final trainerBodyRecordProvider = StreamProvider.family<List<_BodyRecordItem>, String>((ref, userId) {
   final firestoreService = FirestoreService();
-  return firestoreService.bodyRecordsStream(memberId).map(
+  return firestoreService.bodyRecordsStream(userId).map(
     (records) => records.map((r) => _BodyRecordItem.fromJson(r)).toList(),
   );
 });
@@ -62,7 +63,63 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final recordsAsync = ref.watch(trainerBodyRecordProvider(memberId));
+    // 먼저 회원 정보를 가져와서 userId 확인
+    final member = ref.watch(memberByIdProvider(memberId));
+
+    // 회원 정보가 없는 경우
+    if (member == null) {
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => context.pop(),
+          ),
+          title: const Text('인바디 기록'),
+        ),
+        body: const Center(child: Text('회원을 찾을 수 없습니다')),
+      );
+    }
+
+    // userId가 없는 경우 (회원이 앱에 연결되지 않음)
+    if (member.userId == null || member.userId!.isEmpty) {
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => context.pop(),
+          ),
+          title: const Text('인바디 기록'),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.link_off, size: 64, color: Colors.grey[400]),
+                const SizedBox(height: 16),
+                const Text(
+                  '회원이 아직 앱에 연결되지 않았습니다',
+                  style: TextStyle(fontSize: 16, color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '회원이 앱에 연결되면 인바디 기록을 함께 볼 수 있습니다',
+                  style: TextStyle(fontSize: 14, color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // userId로 인바디 기록 조회
+    final recordsAsync = ref.watch(trainerBodyRecordProvider(member.userId!));
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -75,19 +132,19 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            onPressed: () => _showAddRecordDialog(context, ref),
+            onPressed: () => _showAddRecordDialog(context, ref, member.userId!),
           ),
         ],
       ),
       body: recordsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('오류가 발생했습니다: $e')),
-        data: (records) => _buildBody(context, ref, records),
+        data: (records) => _buildBody(context, ref, records, member.userId!),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, WidgetRef ref, List<_BodyRecordItem> records) {
+  Widget _buildBody(BuildContext context, WidgetRef ref, List<_BodyRecordItem> records, String userId) {
     final reversedRecords = records.reversed.toList();
     final latestRecord = records.isNotEmpty ? records.first : null;
 
@@ -111,7 +168,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
-              onPressed: () => _showAddRecordDialog(context, ref),
+              onPressed: () => _showAddRecordDialog(context, ref, userId),
               icon: const Icon(Icons.add),
               label: const Text('기록 추가'),
             ),
@@ -199,7 +256,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          ...records.map((record) => _buildRecordItem(context, ref, record)),
+          ...records.map((record) => _buildRecordItem(context, ref, record, userId)),
         ],
       ),
     );
@@ -347,7 +404,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildRecordItem(BuildContext context, WidgetRef ref, _BodyRecordItem record) {
+  Widget _buildRecordItem(BuildContext context, WidgetRef ref, _BodyRecordItem record, String userId) {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(16),
@@ -378,7 +435,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.textTertiary),
-            onPressed: () => _deleteRecord(context, ref, record),
+            onPressed: () => _deleteRecord(context, ref, record, userId),
           ),
         ],
       ),
@@ -395,7 +452,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
     );
   }
 
-  void _showAddRecordDialog(BuildContext context, WidgetRef ref) {
+  void _showAddRecordDialog(BuildContext context, WidgetRef ref, String userId) {
     final scoreController = TextEditingController();
     final weightController = TextEditingController();
     final muscleController = TextEditingController();
@@ -474,8 +531,8 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
                   bodyFatPercent: fat,
                   inBodyScore: score,
                 );
-                // Firebase에 회원 ID 기반으로 저장
-                await firestoreService.saveBodyRecord(memberId, record.toJson());
+                // Firebase에 userId 기반으로 저장
+                await firestoreService.saveBodyRecord(userId, record.toJson());
                 if (!context.mounted) return;
                 Navigator.pop(dialogContext);
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -494,7 +551,7 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
     );
   }
 
-  void _deleteRecord(BuildContext context, WidgetRef ref, _BodyRecordItem record) {
+  void _deleteRecord(BuildContext context, WidgetRef ref, _BodyRecordItem record, String userId) {
     final firestoreService = FirestoreService();
 
     showDialog(
@@ -510,8 +567,8 @@ class MemberBodyRecordsScreen extends ConsumerWidget {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
             onPressed: () async {
-              // Firebase에서 회원 ID 기반으로 삭제
-              await firestoreService.deleteBodyRecord(memberId, record.id);
+              // Firebase에서 userId 기반으로 삭제
+              await firestoreService.deleteBodyRecord(userId, record.id);
               if (!context.mounted) return;
               Navigator.pop(dialogContext);
               ScaffoldMessenger.of(context).showSnackBar(

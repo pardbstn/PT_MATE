@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -62,6 +63,62 @@ class LocalStorageService {
       return downloadUrl;
     } catch (e) {
       throw Exception('파일 업로드 실패: $e');
+    }
+  }
+
+  /// 인증 이미지를 Supabase Storage에 업로드하고 URL 반환 (웹용 - Uint8List 기반)
+  Future<String> saveVerificationImageBytes({
+    required String memberId,
+    required String type,
+    required Uint8List imageBytes,
+    required String fileName,
+  }) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+
+    // 파일 확장자 확인
+    String extension = _getFileExtension(fileName);
+
+    try {
+      final safeType = _sanitizeKey(type);
+      final uploadFileName = '${safeType}_$timestamp.$extension';
+      final storagePath = '$memberId/$uploadFileName';
+
+      // Supabase Storage에 바이트 데이터로 업로드
+      await _storage.from(SupabaseConfig.verificationsBucket).uploadBinary(
+            storagePath,
+            imageBytes,
+            fileOptions: FileOptions(
+              upsert: true,
+              contentType: _getContentType(extension),
+            ),
+          );
+
+      // Public URL 반환
+      final downloadUrl = _storage
+          .from(SupabaseConfig.verificationsBucket)
+          .getPublicUrl(storagePath);
+
+      return downloadUrl;
+    } catch (e) {
+      throw Exception('파일 업로드 실패: $e');
+    }
+  }
+
+  /// MIME 타입 반환
+  String _getContentType(String extension) {
+    switch (extension) {
+      case 'png':
+        return 'image/png';
+      case 'gif':
+        return 'image/gif';
+      case 'mp4':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'heic':
+        return 'image/heic';
+      default:
+        return 'image/jpeg';
     }
   }
 

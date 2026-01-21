@@ -11,6 +11,7 @@ abstract class VerificationRepository {
   Future<void> addTrainerComment(String verificationId, String comment);
   Future<List<Verification>> getVerificationsByTrainer(String trainerId);
   Future<List<Verification>> getVerificationsByMemberIds(List<String> memberIds);
+  Stream<List<Verification>> getVerificationsByMemberIdsStream(List<String> memberIds);
   Future<void> markAsChecked(String verificationId);
   Future<void> deleteVerification(String verificationId);
   Future<int> deleteAllVerifications();
@@ -162,6 +163,24 @@ class VerificationRepositoryImpl implements VerificationRepository {
 
     allVerifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return allVerifications;
+  }
+
+  @override
+  /// 여러 회원 ID로 인증 실시간 스트림 (트레이너용)
+  Stream<List<Verification>> getVerificationsByMemberIdsStream(List<String> memberIds) {
+    if (memberIds.isEmpty) return Stream.value([]);
+
+    // 전체 verifications 컬렉션을 구독하고 클라이언트에서 필터링
+    return _verificationsCollection
+        .snapshots()
+        .map((snapshot) {
+      final verifications = snapshot.docs
+          .map((doc) => Verification.fromJson(doc.data()))
+          .where((v) => memberIds.contains(v.memberId))
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return verifications;
+    });
   }
 
   @override

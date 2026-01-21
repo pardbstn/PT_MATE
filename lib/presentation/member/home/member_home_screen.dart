@@ -732,6 +732,22 @@ class _ConnectedHomeContent extends ConsumerWidget {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _QuickMenuCard(
+                  icon: Icons.list_alt,
+                  label: '커리큘럼',
+                  onTap: () {
+                    context.push(AppRoutes.memberCurriculum);
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(child: SizedBox()), // Placeholder for future menu
+            ],
+          ),
         ],
       ),
     );

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../data/services/firestore_service.dart';
@@ -135,12 +137,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   Widget _buildMembersList() {
     final members = ref.watch(membersProvider);
 
-    // userId가 있는 회원만 필터링 (앱에 연결된 회원)
-    final connectedMembers = members.where((m) => m.userId != null && m.userId!.isNotEmpty).toList();
-
-    if (connectedMembers.isEmpty) {
+    if (members.isEmpty) {
       return const SizedBox.shrink();
     }
+
+    // 연결된 회원을 먼저, 미연결 회원은 뒤에 정렬
+    final sortedMembers = [...members]..sort((a, b) {
+      if (a.isLinked && !b.isLinked) return -1;
+      if (!a.isLinked && b.isLinked) return 1;
+      return a.name.compareTo(b.name);
+    });
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -160,16 +166,17 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 80,
+            height: 90,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: connectedMembers.length,
+              itemCount: sortedMembers.length,
               itemBuilder: (context, index) {
-                final member = connectedMembers[index];
-                return _MemberAvatar(
+                final member = sortedMembers[index];
+                return _MemberAvatarWithStatus(
                   name: member.name,
-                  onTap: () => _openChatWithMember(member.userId!, member.name),
+                  isLinked: member.isLinked,
+                  onTap: () => _handleMemberTap(member),
                 );
               },
             ),
@@ -177,6 +184,53 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
         ],
       ),
     );
+  }
+
+  void _handleMemberTap(Member member) {
+    if (member.isLinked) {
+      // 연결된 회원: 채팅방 열기
+      _openChatWithMember(member.userId!, member.name);
+    } else {
+      // 미연결 회원: 초대 코드 공유 다이얼로그
+      _showInviteDialog(member);
+    }
+  }
+
+  void _showInviteDialog(Member member) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _InviteCodeBottomSheet(
+        member: member,
+        onShare: () => _shareInviteCode(member),
+        onCopy: () => _copyInviteCode(member),
+      ),
+    );
+  }
+
+  void _shareInviteCode(Member member) {
+    Navigator.pop(context);
+    if (member.hasInviteCode) {
+      SharePlus.instance.share(
+        ShareParams(
+          text: 'PT MATE 앱에서 ${member.name}님을 초대합니다!\n\n초대코드: ${member.inviteCode}\n\n앱 다운로드 후 초대코드를 입력해주세요.',
+          subject: 'PT MATE 초대',
+        ),
+      );
+    }
+  }
+
+  void _copyInviteCode(Member member) {
+    Navigator.pop(context);
+    if (member.hasInviteCode) {
+      Clipboard.setData(ClipboardData(text: member.inviteCode!));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('초대코드가 복사되었습니다'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   Widget _buildMainView() {
@@ -407,8 +461,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     final members = ref.watch(membersProvider);
     final filteredMembers = _getFilteredMembers(members);
 
-    // userId가 있는 회원만 필터링 (앱에 연결된 회원만 채팅 가능)
-    final connectedMembers = filteredMembers.where((m) => m.userId != null && m.userId!.isNotEmpty).toList();
+    // 연결된 회원을 먼저, 미연결 회원은 뒤에 정렬
+    final sortedMembers = [...filteredMembers]..sort((a, b) {
+      if (a.isLinked && !b.isLinked) return -1;
+      if (!a.isLinked && b.isLinked) return 1;
+      return a.name.compareTo(b.name);
+    });
 
     return ListView(
       children: [
@@ -423,12 +481,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
             ),
           ),
         ),
-        // 회원 목록
-        ...connectedMembers.map((member) => _MemberSearchTileFromProvider(
+        // 회원 목록 (연결/미연결 구분)
+        ...sortedMembers.map((member) => _MemberSearchTileWithStatus(
           member: member,
-          onTap: () => _openChatWithMember(member.userId!, member.name),
+          onTap: () => _handleMemberTap(member),
         )),
-        if (connectedMembers.isEmpty && _searchQuery.isNotEmpty)
+        if (sortedMembers.isEmpty && _searchQuery.isNotEmpty)
           Padding(
             padding: const EdgeInsets.all(32),
             child: Center(
@@ -544,11 +602,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   }
 }
 
-class _MemberAvatar extends StatelessWidget {
+class _MemberAvatarWithStatus extends StatelessWidget {
   final String name;
+  final bool isLinked;
   final VoidCallback onTap;
 
-  const _MemberAvatar({required this.name, required this.onTap});
+  const _MemberAvatarWithStatus({
+    required this.name,
+    required this.isLinked,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -559,32 +622,66 @@ class _MemberAvatar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 24,
-              backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-              child: Text(
-                name.isNotEmpty ? name[0] : '?',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primary,
+            Stack(
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: isLinked
+                      ? AppColors.primary.withValues(alpha: 0.1)
+                      : Colors.grey.withValues(alpha: 0.15),
+                  child: Text(
+                    name.isNotEmpty ? name[0] : '?',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: isLinked ? AppColors.primary : Colors.grey,
+                    ),
+                  ),
                 ),
-              ),
+                if (!isLinked)
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: Colors.orange,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      child: const Icon(
+                        Icons.link_off,
+                        size: 10,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             SizedBox(
               width: 56,
               child: Text(
                 name,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.textSecondary,
+                  color: isLinked ? AppColors.textSecondary : Colors.grey,
                 ),
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (!isLinked)
+              const Text(
+                '미연결',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Colors.orange,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
           ],
         ),
       ),
@@ -755,35 +852,243 @@ class _ChatRoom {
   });
 }
 
-// membersProvider에서 가져온 회원 검색 결과 타일
-class _MemberSearchTileFromProvider extends StatelessWidget {
+// 연결 상태가 표시되는 회원 검색 결과 타일
+class _MemberSearchTileWithStatus extends StatelessWidget {
   final Member member;
   final VoidCallback onTap;
 
-  const _MemberSearchTileFromProvider({required this.member, required this.onTap});
+  const _MemberSearchTileWithStatus({required this.member, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-        child: Text(
-          member.name.isNotEmpty ? member.name[0] : '?',
-          style: const TextStyle(
-            fontWeight: FontWeight.w600,
-            color: AppColors.primary,
+      leading: Stack(
+        children: [
+          CircleAvatar(
+            backgroundColor: member.isLinked
+                ? AppColors.primary.withValues(alpha: 0.1)
+                : Colors.grey.withValues(alpha: 0.15),
+            child: Text(
+              member.name.isNotEmpty ? member.name[0] : '?',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: member.isLinked ? AppColors.primary : Colors.grey,
+              ),
+            ),
           ),
-        ),
+          if (!member.isLinked)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: Colors.orange,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+                child: const Icon(
+                  Icons.link_off,
+                  size: 8,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+        ],
       ),
-      title: Text(member.name),
+      title: Row(
+        children: [
+          Text(
+            member.name,
+            style: TextStyle(
+              color: member.isLinked ? AppColors.textPrimary : Colors.grey,
+            ),
+          ),
+          if (!member.isLinked) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text(
+                '앱 미연결',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Colors.orange,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
       subtitle: Text(
-        member.goal.label,
-        style: const TextStyle(
+        member.isLinked ? member.goal.label : '초대코드를 공유해주세요',
+        style: TextStyle(
           fontSize: 12,
-          color: AppColors.textSecondary,
+          color: member.isLinked ? AppColors.textSecondary : Colors.orange,
         ),
       ),
+      trailing: member.isLinked
+          ? const Icon(Icons.chat_bubble_outline, color: AppColors.primary, size: 20)
+          : const Icon(Icons.share, color: Colors.orange, size: 20),
       onTap: onTap,
+    );
+  }
+}
+
+// 초대코드 공유 바텀시트
+class _InviteCodeBottomSheet extends StatelessWidget {
+  final Member member;
+  final VoidCallback onShare;
+  final VoidCallback onCopy;
+
+  const _InviteCodeBottomSheet({
+    required this.member,
+    required this.onShare,
+    required this.onCopy,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 핸들바
+          Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.grey[300],
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 24),
+          // 아이콘
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.person_add_alt_1,
+              size: 32,
+              color: Colors.orange,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 제목
+          Text(
+            '${member.name}님 초대하기',
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '회원이 앱에 가입하고 초대코드를 입력하면\nDM으로 대화할 수 있습니다.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 24),
+          // 초대코드 표시
+          if (member.hasInviteCode) ...[
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.vpn_key, color: AppColors.primary, size: 20),
+                  const SizedBox(width: 12),
+                  Text(
+                    member.inviteCode!,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 2,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            // 버튼들
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onCopy,
+                    icon: const Icon(Icons.copy),
+                    label: const Text('복사'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: const BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: onShare,
+                    icon: const Icon(Icons.share),
+                    label: const Text('공유하기'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.error_outline, color: Colors.red, size: 20),
+                  SizedBox(width: 8),
+                  Text(
+                    '초대코드가 아직 생성되지 않았습니다',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.red,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          SizedBox(height: MediaQuery.of(context).padding.bottom + 8),
+        ],
+      ),
     );
   }
 }

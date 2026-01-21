@@ -1,6 +1,10 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../data/services/firestore_service.dart';
@@ -16,8 +20,15 @@ class FeedbackRequestScreen extends ConsumerStatefulWidget {
 class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
   final _exerciseNameController = TextEditingController();
   final _questionController = TextEditingController();
-  bool _hasMedia = false;
-  String _mediaType = ''; // 'photo' or 'video'
+  final _imagePicker = ImagePicker();
+
+  File? _imageFile;
+  Uint8List? _imageBytes; // 웹용
+  String? _imageFileName; // 웹용
+  bool _isSubmitting = false;
+
+  /// 이미지가 선택되었는지 확인
+  bool get _hasMedia => kIsWeb ? _imageBytes != null : _imageFile != null;
 
   @override
   void dispose() {
@@ -125,38 +136,31 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
                 child: _hasMedia
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          color: AppColors.warning.withValues(alpha: 0.1),
-                          child: Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  _mediaType == 'photo' ? Icons.image : Icons.play_circle_outline,
-                                  size: 64,
-                                  color: AppColors.warning,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            kIsWeb
+                                ? Image.memory(_imageBytes!, fit: BoxFit.cover)
+                                : Image.file(_imageFile!, fit: BoxFit.cover),
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: IconButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _imageFile = null;
+                                    _imageBytes = null;
+                                    _imageFileName = null;
+                                  });
+                                },
+                                icon: const Icon(Icons.close),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.black54,
+                                  foregroundColor: Colors.white,
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _mediaType == 'photo' ? '사진이 선택되었습니다' : '영상이 선택되었습니다',
-                                  style: const TextStyle(
-                                    color: AppColors.warning,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                TextButton(
-                                  onPressed: () {
-                                    setState(() {
-                                      _hasMedia = false;
-                                      _mediaType = '';
-                                    });
-                                  },
-                                  child: const Text('다시 선택'),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       )
                     : Column(
@@ -293,7 +297,8 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
   bool _canSubmit() {
     return _exerciseNameController.text.isNotEmpty &&
         _hasMedia &&
-        _questionController.text.isNotEmpty;
+        _questionController.text.isNotEmpty &&
+        !_isSubmitting;
   }
 
   void _showMediaSourceDialog() {
@@ -319,10 +324,7 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
               title: const Text('사진 촬영'),
               onTap: () {
                 Navigator.pop(context);
-                setState(() {
-                  _hasMedia = true;
-                  _mediaType = 'photo';
-                });
+                _pickImage(ImageSource.camera);
               },
             ),
             ListTile(
@@ -330,16 +332,43 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
               title: const Text('갤러리에서 선택'),
               onTap: () {
                 Navigator.pop(context);
-                setState(() {
-                  _hasMedia = true;
-                  _mediaType = 'photo';
-                });
+                _pickImage(ImageSource.gallery);
               },
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final pickedFile = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 80,
+      );
+      if (pickedFile != null) {
+        if (kIsWeb) {
+          final bytes = await pickedFile.readAsBytes();
+          setState(() {
+            _imageBytes = bytes;
+            _imageFileName = pickedFile.name;
+          });
+        } else {
+          setState(() {
+            _imageFile = File(pickedFile.path);
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('이미지를 불러올 수 없습니다: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _submitRequest() async {
@@ -351,15 +380,36 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
       return;
     }
 
+    setState(() => _isSubmitting = true);
+
     try {
       final firestoreService = FirestoreService();
+
+      // 이미지 업로드
+      String imageUrl;
+      if (kIsWeb) {
+        imageUrl = await firestoreService.uploadVerificationImageBytes(
+          memberId: user.id,
+          type: 'feedback',
+          imageBytes: _imageBytes!,
+          fileName: _imageFileName ?? 'image.jpg',
+        );
+      } else {
+        imageUrl = await firestoreService.uploadVerificationImage(
+          memberId: user.id,
+          type: 'feedback',
+          imageFile: _imageFile!,
+        );
+      }
+
       await firestoreService.saveFeedbackRequest(
         memberId: user.id,
         memberName: user.name,
         trainerId: user.trainerId!,
         exerciseName: _exerciseNameController.text,
         question: _questionController.text,
-        mediaType: _mediaType,
+        mediaType: 'photo',
+        mediaUrl: imageUrl,
       );
 
       if (mounted) {
@@ -373,6 +423,10 @@ class _FeedbackRequestScreenState extends ConsumerState<FeedbackRequestScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('요청 실패: $e')),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
       }
     }
   }

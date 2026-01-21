@@ -168,6 +168,21 @@ class FirestoreService {
     );
   }
 
+  /// 인증 사진/영상 업로드 (웹용 - Uint8List 기반)
+  Future<String> uploadVerificationImageBytes({
+    required String memberId,
+    required String type,
+    required Uint8List imageBytes,
+    required String fileName,
+  }) async {
+    return await _localStorage.saveVerificationImageBytes(
+      memberId: memberId,
+      type: type,
+      imageBytes: imageBytes,
+      fileName: fileName,
+    );
+  }
+
   /// 프로필 이미지 로컬 저장
   Future<String> uploadProfileImage({
     required String userId,
@@ -668,6 +683,7 @@ class FirestoreService {
     String? note,
   }) async {
     final id = '${memberId}_$sessionNumber';
+    debugPrint('[FirestoreService] saveSessionRecord: id=$id, memberId=$memberId, sessionNumber=$sessionNumber');
     await _sessionRecordsCollection.doc(id).set({
       'id': id,
       'trainerId': trainerId,
@@ -680,6 +696,7 @@ class FirestoreService {
       'note': note ?? '',
       'completedAt': DateTime.now().toIso8601String(),
     });
+    debugPrint('[FirestoreService] saveSessionRecord 완료: id=$id');
   }
 
   /// 회원의 세션 기록 목록 가져오기

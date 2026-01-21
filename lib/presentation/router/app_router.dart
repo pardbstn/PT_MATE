@@ -50,6 +50,7 @@ import '../member/body_records/member_body_record_screen.dart';
 import '../member/body_records/add_body_record_screen.dart';
 import '../member/survey/reregistration_survey_screen.dart';
 import '../member/my_info/member_my_info_screen.dart';
+import '../member/curriculum/member_curriculum_screen.dart';
 import '../common/screens/settings_screen.dart';
 import '../common/notification/notification_list_screen.dart';
 import '../trainer/invite/invite_code_screen.dart';
@@ -141,16 +142,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) => const NoTransitionPage(
               child: ChatListScreen(),
             ),
-            routes: [
-              GoRoute(
-                path: ':chatRoomId',
-                name: 'trainer-chat-room',
-                builder: (context, state) {
-                  final chatRoomId = state.pathParameters['chatRoomId']!;
-                  return ChatRoomScreen(chatId: chatRoomId);
-                },
-              ),
-            ],
           ),
         ],
       ),
@@ -251,6 +242,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final memoId = state.uri.queryParameters['memoId'];
           return MemoListScreen(initialMemoId: memoId);
+        },
+      ),
+      GoRoute(
+        path: '${AppRoutes.trainerChat}/:chatRoomId',
+        name: 'trainer-chat-room',
+        builder: (context, state) {
+          final chatRoomId = state.pathParameters['chatRoomId']!;
+          return ChatRoomScreen(chatId: chatRoomId);
         },
       ),
 
@@ -408,6 +407,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.memberMyInfo,
         name: 'member-my-info',
         builder: (context, state) => const MemberMyInfoScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.memberCurriculum,
+        name: 'member-curriculum',
+        builder: (context, state) => const MemberCurriculumScreen(),
       ),
 
       // Settings Route (Common)

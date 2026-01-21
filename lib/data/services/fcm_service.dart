@@ -79,8 +79,8 @@ class FCMService {
       onDidReceiveNotificationResponse: _onNotificationTapped,
     );
 
-    // Android 알림 채널 생성
-    if (Platform.isAndroid) {
+    // Android 알림 채널 생성 (웹이 아닐 때만)
+    if (!kIsWeb && Platform.isAndroid) {
       await _localNotifications
           .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>()
@@ -151,6 +151,7 @@ class FCMService {
 
   /// iOS 시뮬레이터인지 확인
   Future<bool> _isIOSSimulator() async {
+    if (kIsWeb) return false; // 웹에서는 false 반환
     if (!Platform.isIOS) return false;
     try {
       final deviceInfo = DeviceInfoPlugin();
@@ -163,6 +164,12 @@ class FCMService {
 
   /// FCM 토큰 가져오기
   Future<String?> getToken() async {
+    // 웹에서는 FCM 토큰 가져오기 건너뛰기
+    if (kIsWeb) {
+      debugPrint('웹에서는 FCM 토큰을 가져올 수 없습니다.');
+      return null;
+    }
+
     // iOS 시뮬레이터에서는 APNS 토큰을 받을 수 없음
     if (await _isIOSSimulator()) {
       debugPrint('iOS 시뮬레이터에서는 FCM 토큰을 가져올 수 없습니다.');
@@ -178,6 +185,12 @@ class FCMService {
 
   /// 사용자 FCM 토큰 저장
   Future<void> saveUserToken(String userId) async {
+    // 웹에서는 FCM 토큰 저장 건너뛰기
+    if (kIsWeb) {
+      debugPrint('웹에서는 FCM 토큰 저장 건너뜀');
+      return;
+    }
+
     // iOS 시뮬레이터에서는 건너뛰기
     if (await _isIOSSimulator()) {
       debugPrint('iOS 시뮬레이터 - FCM 토큰 저장 건너뜀');
@@ -195,6 +208,12 @@ class FCMService {
 
   /// 토큰 갱신 리스너
   void onTokenRefresh(String userId) {
+    // 웹에서는 토큰 갱신 리스너 건너뛰기
+    if (kIsWeb) {
+      debugPrint('웹에서는 FCM 토큰 갱신 리스너 건너뜀');
+      return;
+    }
+
     _messaging.onTokenRefresh.listen((newToken) async {
       await _firestore.collection('users').doc(userId).update({
         'fcmToken': newToken,

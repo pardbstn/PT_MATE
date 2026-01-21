@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,10 +24,15 @@ class ExerciseCameraScreen extends ConsumerStatefulWidget {
 
 class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
   File? _imageFile;
+  Uint8List? _imageBytes; // 웹용 이미지 바이트
+  String? _imageFileName; // 웹용 파일 이름
   bool _isUploading = false;
 
   final _imagePicker = ImagePicker();
   final _firestoreService = FirestoreService();
+
+  /// 이미지가 선택되었는지 확인 (웹/모바일 모두 지원)
+  bool get _hasImage => kIsWeb ? _imageBytes != null : _imageFile != null;
 
   @override
   Widget build(BuildContext context) {
@@ -63,22 +70,25 @@ class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: AppColors.border),
                 ),
-                child: _imageFile != null
+                child: _hasImage
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(16),
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            Image.file(
-                              _imageFile!,
-                              fit: BoxFit.cover,
-                            ),
+                            kIsWeb
+                                ? Image.memory(_imageBytes!, fit: BoxFit.cover)
+                                : Image.file(_imageFile!, fit: BoxFit.cover),
                             Positioned(
                               top: 8,
                               right: 8,
                               child: IconButton(
                                 onPressed: () {
-                                  setState(() => _imageFile = null);
+                                  setState(() {
+                                    _imageFile = null;
+                                    _imageBytes = null;
+                                    _imageFileName = null;
+                                  });
                                 },
                                 icon: const Icon(Icons.close),
                                 style: IconButton.styleFrom(
@@ -146,7 +156,7 @@ class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: (_imageFile != null && !_isUploading)
+                onPressed: (_hasImage && !_isUploading)
                     ? _submitVerification
                     : null,
                 style: ElevatedButton.styleFrom(
@@ -294,9 +304,19 @@ class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
         imageQuality: 80,
       );
       if (pickedFile != null) {
-        setState(() {
-          _imageFile = File(pickedFile.path);
-        });
+        if (kIsWeb) {
+          // 웹: XFile에서 바이트 읽기
+          final bytes = await pickedFile.readAsBytes();
+          setState(() {
+            _imageBytes = bytes;
+            _imageFileName = pickedFile.name;
+          });
+        } else {
+          // 모바일: File 객체 사용
+          setState(() {
+            _imageFile = File(pickedFile.path);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -308,7 +328,7 @@ class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
   }
 
   Future<void> _submitVerification() async {
-    if (_imageFile == null) return;
+    if (!_hasImage) return;
 
     setState(() => _isUploading = true);
 
@@ -318,12 +338,22 @@ class _ExerciseCameraScreenState extends ConsumerState<ExerciseCameraScreen> {
         throw Exception('로그인이 필요합니다');
       }
 
-      // Supabase Storage에 이미지 업로드
-      final imageUrl = await _firestoreService.uploadVerificationImage(
-        memberId: user.id,
-        type: 'exercise',
-        imageFile: _imageFile!,
-      );
+      // Supabase Storage에 이미지 업로드 (웹/모바일 분기)
+      String imageUrl;
+      if (kIsWeb) {
+        imageUrl = await _firestoreService.uploadVerificationImageBytes(
+          memberId: user.id,
+          type: 'exercise',
+          imageBytes: _imageBytes!,
+          fileName: _imageFileName ?? 'image.jpg',
+        );
+      } else {
+        imageUrl = await _firestoreService.uploadVerificationImage(
+          memberId: user.id,
+          type: 'exercise',
+          imageFile: _imageFile!,
+        );
+      }
 
       // Firestore에 인증 기록 저장
       final verificationNotifier = ref.read(verificationNotifierProvider(user.id).notifier);
@@ -438,7 +468,7 @@ class _ExerciseRecordCard extends StatelessWidget {
       );
     }
 
-    if (_isNetworkUrl) {
+    if (kIsWeb || _isNetworkUrl) {
       return Image.network(
         verification.imageUrl,
         fit: BoxFit.cover,
@@ -458,96 +488,122 @@ class _ExerciseRecordCard extends StatelessWidget {
       );
     }
 
-    return Image.file(
-      File(verification.imageUrl),
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) => Container(
-        color: AppColors.background,
-        child: const Center(
-          child: Icon(Icons.fitness_center, size: 32, color: AppColors.textTertiary),
+    if (!kIsWeb) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => Container(
+          color: AppColors.background,
+          child: const Center(
+            child: Icon(Icons.fitness_center, size: 32, color: AppColors.textTertiary),
+          ),
         ),
+      );
+    }
+
+    return Container(
+      color: AppColors.background,
+      child: const Center(
+        child: Icon(Icons.fitness_center, size: 32, color: AppColors.textTertiary),
       ),
     );
   }
 
   void _showImageDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_isNetworkUrl)
-              Image.network(
-                verification.imageUrl,
-                fit: BoxFit.contain,
-                loadingBuilder: (context, child, loadingProgress) {
-                  if (loadingProgress == null) return child;
-                  return const SizedBox(
-                    height: 200,
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                },
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else if (verification.imageUrl.isNotEmpty)
-              Image.file(
-                File(verification.imageUrl),
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Icon(Icons.error)),
-                ),
-              )
-            else
-              const SizedBox(
-                height: 200,
-                child: Center(child: Icon(Icons.fitness_center, size: 64)),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text(
-                    '운동 인증 - ${DateFormat('yyyy.MM.dd HH:mm').format(verification.createdAt)}',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  if (verification.trainerComment != null &&
-                      verification.trainerComment!.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.background,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.comment, size: 16, color: AppColors.primary),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              verification.trainerComment!,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            TextButton(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
               onPressed: () => Navigator.pop(context),
-              child: const Text('닫기'),
             ),
-          ],
+            title: Text(
+              '운동 인증 - ${DateFormat('yyyy.MM.dd HH:mm').format(verification.createdAt)}',
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+            ),
+          ),
+          extendBodyBehindAppBar: true,
+          body: Stack(
+            children: [
+              Center(
+                child: InteractiveViewer(
+                  minScale: 0.5,
+                  maxScale: 4.0,
+                  child: _buildFullScreenImage(),
+                ),
+              ),
+              if (verification.trainerComment != null &&
+                  verification.trainerComment!.isNotEmpty)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 32,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.comment, size: 16, color: Colors.white),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            verification.trainerComment!,
+                            style: const TextStyle(fontSize: 13, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Widget _buildFullScreenImage() {
+    if (verification.imageUrl.isEmpty) {
+      return const Icon(Icons.fitness_center, size: 64, color: Colors.white54);
+    }
+
+    if (kIsWeb || _isNetworkUrl) {
+      return Image.network(
+        verification.imageUrl,
+        fit: BoxFit.contain,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    if (!kIsWeb && verification.imageUrl.isNotEmpty) {
+      return Image.file(
+        File(verification.imageUrl),
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const Icon(
+          Icons.error,
+          size: 64,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    return const Icon(Icons.fitness_center, size: 64, color: Colors.white54);
   }
 }
